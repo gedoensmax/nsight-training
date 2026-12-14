@@ -19,8 +19,17 @@
 # FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 # DEALINGS IN THE SOFTWARE.
 
-cmake_minimum_required(VERSION 3.18)
+# 3.24+ required for the 'native' CUDA_ARCHITECTURES value used below.
+cmake_minimum_required(VERSION 3.24)
 project(nsight_vlog_memory_workload CXX CUDA)
+
+# CMake's default arch (sm_75) has no device SASS for newer GPUs and the
+# tile IR kernel cannot JIT from PTX, causing "no kernel image is available
+# for execution on the device" (code 209). Target the local GPU natively;
+# override with -DCMAKE_CUDA_ARCHITECTURES=<arch> if needed.
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+    set(CMAKE_CUDA_ARCHITECTURES native)
+endif()
 
 set(CMAKE_CUDA_STANDARD 17)
 set(CMAKE_CXX_STANDARD 17)
@@ -31,6 +40,7 @@ include(FetchContent)
 
 FetchContent_Declare(lodepng
         GIT_REPOSITORY https://github.com/lvandeve/lodepng.git
+        GIT_TAG 95678a980e3f3d5633fa4a58a8d3e7b3854d64ee
 )
 FetchContent_MakeAvailable(lodepng)
 
@@ -70,3 +80,25 @@ add_executable(memory_workload_benchmark
 )
 set_target_options(memory_workload_benchmark)
 target_compile_definitions(memory_workload_benchmark PRIVATE BENCHMARK=1)
+
+# helper: tile targets need CUDA 13.5 --enable-tile and C++20
+function(set_tile_target_options target)
+    set_target_options(${target})
+    set_target_properties(${target} PROPERTIES CUDA_STANDARD 20)
+    target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--enable-tile>)
+endfunction()
+
+# use this for profiling the CUDA 13.5 tile IR kernel in nsight compute
+add_executable(nsight_vlog_tile_kernel
+        src/main_tile.cu
+        ${lodepng_SOURCE_DIR}/lodepng.cpp
+)
+set_tile_target_options(nsight_vlog_tile_kernel)
+
+# use this for benchmarking the tile IR kernel
+add_executable(memory_workload_tile_benchmark
+        src/main_tile.cu
+        ${lodepng_SOURCE_DIR}/lodepng.cpp
+)
+set_tile_target_options(memory_workload_tile_benchmark)
+target_compile_definitions(memory_workload_tile_benchmark PRIVATE BENCHMARK=1)
